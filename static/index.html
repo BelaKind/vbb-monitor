@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VBB Abfahrten</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #000;
+      color: #f0f0f0;
+      font-family: 'SF Mono', 'Fira Code', monospace;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      padding: 14px;
+      gap: 14px;
+    }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      background: #0d1117;
+      border: 1px solid #21262d;
+      border-radius: 8px;
+      padding: 10px 16px;
+    }
+    .toolbar label {
+      color: #8b949e;
+      font-size: 1.1rem;
+      white-space: nowrap;
+    }
+    .toolbar select {
+      background: #161b22;
+      color: #f0f0f0;
+      border: 1px solid #30363d;
+      padding: 6px 12px;
+      border-radius: 6px;
+      font-size: 1.1rem;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .panels {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      flex: 1;
+      min-height: 0;
+    }
+    .panel {
+      background: #0d1117;
+      border: 1px solid #21262d;
+      border-radius: 8px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .panel-header {
+      padding: 12px 16px;
+      background: #161b22;
+      border-bottom: 1px solid #21262d;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .panel-header select {
+      background: #0d1117;
+      color: #58a6ff;
+      border: 1px solid #30363d;
+      padding: 8px 12px;
+      border-radius: 6px;
+      font-size: 1.2rem;
+      font-family: inherit;
+      cursor: pointer;
+      flex: 1;
+    }
+    .status-badge { font-size: 1rem; color: #8b949e; white-space: nowrap; }
+    .cached { color: #f0a500; }
+    .scroll-body { overflow-y: auto; flex: 1; }
+    table { width: 100%; border-collapse: collapse; }
+    th {
+      text-align: left;
+      padding: 10px 16px;
+      color: #8b949e;
+      font-size: 1rem;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      border-bottom: 1px solid #21262d;
+      position: sticky;
+      top: 0;
+      background: #0d1117;
+    }
+    td { padding: 14px 16px; border-bottom: 1px solid #161b22; }
+    tr:hover td { background: #161b22; }
+    .time { font-size: 1.8rem; font-weight: bold; line-height: 1; display: block; }
+    .late { color: #f85149; text-decoration: line-through; }
+    .delay { color: #f85149; font-size: 1.1rem; display: block; margin-top: 2px; }
+    .early { color: #3fb950; font-size: 1.1rem; display: block; margin-top: 2px; }
+    .badge {
+      display: inline-block;
+      padding: 4px 12px;
+      border-radius: 5px;
+      font-weight: bold;
+      font-size: 1.4rem;
+      min-width: 56px;
+      text-align: center;
+    }
+    .direction { font-size: 1.4rem; }
+    .platform { color: #8b949e; font-size: 1.2rem; }
+    .empty { color: #8b949e; padding: 24px 16px; font-size: 1.2rem; }
+  </style>
+</head>
+<body>
+
+  <div class="toolbar">
+    <label>Zeitraum:</label>
+    <select id="duration">
+      <option value="10">10 Min</option>
+      <option value="20">20 Min</option>
+      <option value="30" selected>30 Min</option>
+      <option value="60">60 Min</option>
+      <option value="90">90 Min</option>
+      <option value="120">2 Stunden</option>
+    </select>
+  </div>
+
+  <div class="panels">
+    <div class="panel">
+      <div class="panel-header">
+        <select id="select-0"></select>
+        <span class="status-badge" id="status-0"></span>
+      </div>
+      <div class="scroll-body">
+        <table>
+          <thead><tr><th>Zeit</th><th>Linie</th><th>Richtung</th><th>Steig</th></tr></thead>
+          <tbody id="tbody-0"><tr><td colspan="4" class="empty">Lade…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-header">
+        <select id="select-1"></select>
+        <span class="status-badge" id="status-1"></span>
+      </div>
+      <div class="scroll-body">
+        <table>
+          <thead><tr><th>Zeit</th><th>Linie</th><th>Richtung</th><th>Steig</th></tr></thead>
+          <tbody id="tbody-1"><tr><td colspan="4" class="empty">Lade…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let stops  = {};
+    let timers = [null, null];
+    let secs   = [30, 30];
+
+    function getDuration() {
+      return document.getElementById('duration').value;
+    }
+
+    async function loadStops() {
+      const r = await fetch('/api/stops');
+      stops = await r.json();
+      const keys = Object.keys(stops);
+      [0, 1].forEach(i => {
+        const sel = document.getElementById(`select-${i}`);
+        keys.forEach((name, idx) => {
+          const o = document.createElement('option');
+          o.value = stops[name];
+          o.textContent = name;
+          if (idx === i) o.selected = true;
+          sel.appendChild(o);
+        });
+        sel.addEventListener('change', () => load(i));
+      });
+    }
+
+    async function load(i) {
+      clearInterval(timers[i]);
+      secs[i] = 30;
+      const stopId   = document.getElementById(`select-${i}`).value;
+      const tbody    = document.getElementById(`tbody-${i}`);
+      const status   = document.getElementById(`status-${i}`);
+      const duration = getDuration();
+      tbody.innerHTML = '<tr><td colspan="4" class="empty">Lade…</td></tr>';
+      status.textContent = '';
+
+      try {
+        const r = await fetch(`/api/departures?stop=${stopId}&duration=${duration}`);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const data = await r.json();
+        if (data.error) throw new Error(data.error);
+        const deps = data.departures || [];
+
+        if (data._cached) {
+          status.className = 'status-badge cached';
+          status.textContent = `⚠ ${data._cached}`;
+        } else {
+          status.className = 'status-badge';
+          status.textContent = '';
+        }
+
+        if (!deps.length) {
+          tbody.innerHTML = '<tr><td colspan="4" class="empty">Keine Abfahrten im gewählten Zeitraum</td></tr>';
+        } else {
+          tbody.innerHTML = deps.map(d => {
+            const planned  = new Date(d.plannedWhen);
+            const timeStr  = planned.toLocaleTimeString('de', {hour:'2-digit', minute:'2-digit'});
+            const delayMin = Math.round((d.delay ?? 0) / 60);
+            const bg    = d.line?.color?.bg || '#333';
+            const fg    = d.line?.color?.fg || '#fff';
+            const badge = `<span class="badge" style="background:${bg};color:${fg}">${d.line?.name || '?'}</span>`;
+            let timeHtml = '';
+            if (delayMin > 1) {
+              timeHtml = `<span class="time late">${timeStr}</span><span class="delay">+${delayMin} Min</span>`;
+            } else if (delayMin < -1) {
+              timeHtml = `<span class="time">${timeStr}</span><span class="early">${delayMin} Min</span>`;
+            } else {
+              timeHtml = `<span class="time">${timeStr}</span>`;
+            }
+            const platform = d.platform ? `<span class="platform">${d.platform}</span>` : '—';
+            return `<tr>
+              <td>${timeHtml}</td>
+              <td>${badge}</td>
+              <td class="direction">${d.direction || '—'}</td>
+              <td>${platform}</td>
+            </tr>`;
+          }).join('');
+        }
+      } catch(e) {
+        tbody.innerHTML = `<tr><td colspan="4" class="empty">Fehler: ${e.message}</td></tr>`;
+      }
+
+      timers[i] = setInterval(() => {
+        secs[i]--;
+        const s = document.getElementById(`status-${i}`);
+        if (!s.classList.contains('cached')) s.textContent = `↻ ${secs[i]}s`;
+        if (secs[i] <= 0) load(i);
+      }, 1000);
+    }
+
+    document.getElementById('duration').addEventListener('change', () => { load(0); load(1); });
+
+    loadStops().then(() => { load(0); load(1); });
+  </script>
+</body>
+</html>
